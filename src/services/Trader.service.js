@@ -109,6 +109,17 @@ export const getTripSales = async (tripId) => {
   return response.data;
 };
 
+
+export const verifyTripSale = async (tripId, saleId, payload) => {
+  const response = await axios.post(
+    `trader/trips/${tripId}/sales/${saleId}/verify`,
+    payload
+  );
+
+  return response.data;
+};
+
+
 export const closeTripDay = async (tripId, payload = {}) => {
   const response = await axios.post(
     `trader/trips/${tripId}/close-day`,
