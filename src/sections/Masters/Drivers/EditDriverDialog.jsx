@@ -6,6 +6,7 @@ import Stack from '@mui/material/Stack';
 import Dialog from '@mui/material/Dialog';
 import Button from '@mui/material/Button';
 import Divider from '@mui/material/Divider';
+import MenuItem from '@mui/material/MenuItem';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import DialogTitle from '@mui/material/DialogTitle';
@@ -22,9 +23,10 @@ const initialForm = {
   bank_account_number: '',
   ifsc_code: '',
   bank_holder_name: '',
+  car_id: '',
 };
 
-export default function EditDriverDialog({ open, onClose, driver, onSave }) {
+export default function EditDriverDialog({ open , onClose , driver , cars , onSave }) {
   const [form, setForm] = useState(initialForm);
   const [errors, setErrors] = useState({});
 
@@ -33,21 +35,22 @@ export default function EditDriverDialog({ open, onClose, driver, onSave }) {
   useEffect(() => {
     if (!open) return;
 
-    setForm({
-      ...initialForm,
-      name: driver?.name || '',
-      mobile: driver?.mobile || '',
-      monthly_salary:
-        driver?.monthly_salary != null
-          ? String(driver.monthly_salary)
-          : '',
-      aadhaar_number: driver?.aadhaar_number || '',
-      pan_number: driver?.pan_number || '',
-      driving_license_number: driver?.driving_license_number || '',
-      bank_account_number: driver?.bank_account_number || '',
-      ifsc_code: driver?.ifsc_code || '',
-      bank_holder_name: driver?.bank_holder_name || '',
-    });
+   setForm({
+  ...initialForm,
+  name: driver?.name || '',
+  mobile: driver?.mobile || '',
+  monthly_salary:
+    driver?.monthly_salary != null
+      ? String(driver.monthly_salary)
+      : '',
+  aadhaar_number: driver?.aadhaar_number || '',
+  pan_number: driver?.pan_number || '',
+  driving_license_number: driver?.driving_license_number || '',
+  bank_account_number: driver?.bank_account_number || '',
+  ifsc_code: driver?.ifsc_code || '',
+  bank_holder_name: driver?.bank_holder_name || '',
+  car_id: driver?.car_id != null ? String(driver.car_id) : '',
+});
 
     setErrors({});
   }, [driver, open]);
@@ -156,22 +159,23 @@ export default function EditDriverDialog({ open, onClose, driver, onSave }) {
   const handleSave = () => {
     if (!validateForm()) return;
 
-    onSave({
-      ...(isEditMode && { id: driver.id }),
-      name: form.name.trim(),
-      mobile: form.mobile,
-      monthly_salary:
-        form.monthly_salary.trim() === ''
-          ? null
-          : Number(form.monthly_salary),
-      aadhaar_number: form.aadhaar_number || null,
-      pan_number: form.pan_number || null,
-      driving_license_number:
-        form.driving_license_number.trim() || null,
-      bank_account_number: form.bank_account_number || null,
-      ifsc_code: form.ifsc_code || null,
-      bank_holder_name: form.bank_holder_name.trim() || null,
-    });
+onSave({
+  ...(isEditMode && { id: driver.id }),
+  name: form.name.trim(),
+  mobile: form.mobile,
+  monthly_salary:
+    form.monthly_salary.trim() === ''
+      ? null
+      : Number(form.monthly_salary),
+  aadhaar_number: form.aadhaar_number || null,
+  pan_number: form.pan_number || null,
+  driving_license_number:
+    form.driving_license_number.trim() || null,
+  bank_account_number: form.bank_account_number || null,
+  ifsc_code: form.ifsc_code || null,
+  bank_holder_name: form.bank_holder_name.trim() || null,
+  car_id: form.car_id === '' ? null : Number(form.car_id),
+});
   };
 
   return (
@@ -206,6 +210,34 @@ export default function EditDriverDialog({ open, onClose, driver, onSave }) {
             error={Boolean(errors.mobile)}
             helperText={errors.mobile}
           />
+
+          <TextField
+  select
+  label="Assigned Vehicle"
+  fullWidth
+  value={form.car_id}
+  onChange={handleChange('car_id')}
+  helperText="Select a vehicle for this driver"
+>
+  <MenuItem value="">
+    No Vehicle Assigned
+  </MenuItem>
+
+  {cars
+    .filter((car) => {
+      // Show active cars and retain this driver's existing assignment.
+      const isActive = car.is_active !== false;
+      const assignedToCurrentDriver =
+        String(car.id) === String(driver?.car_id);
+
+      return isActive || assignedToCurrentDriver;
+    })
+    .map((car) => (
+      <MenuItem key={car.id} value={String(car.id)}>
+        {car.car_number} - {car.model_name} ({car.max_capacity_cages} cages)
+      </MenuItem>
+    ))}
+</TextField>
 
           <TextField
             label="Monthly Salary (₹)"
@@ -310,6 +342,7 @@ export default function EditDriverDialog({ open, onClose, driver, onSave }) {
 
 EditDriverDialog.propTypes = {
   open: PropTypes.bool,
+  cars: PropTypes.array,
   onClose: PropTypes.func,
   onSave: PropTypes.func,
   driver: PropTypes.object,

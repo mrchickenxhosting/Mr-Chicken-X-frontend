@@ -13,6 +13,7 @@ import TableContainer from '@mui/material/TableContainer';
 import TablePagination from '@mui/material/TablePagination';
 
 import {
+  getallCars,
   createDriver,
   getallDriver,
   UpdateDriver,
@@ -37,6 +38,7 @@ import { emptyRows, applyFilter, getComparator } from '../utils';
 export default function DriverMasterPage() {
   const [page, setPage] = useState(0);
   const [order, setOrder] = useState('asc');
+  const [cars, setCars] = useState([]);
   const [selected, setSelected] = useState([]);
   const [orderBy, setOrderBy] = useState('name');
   const [filterName, setFilterName] = useState('');
@@ -105,20 +107,28 @@ export default function DriverMasterPage() {
 
   const notFound = !dataFiltered.length && !!filterName;
 
-  useEffect(() => {
-    fetchDrivers();
-  }, []);
+useEffect(() => {
+  fetchDrivers();
+  fetchCars();
+}, []);
 
-  const fetchDrivers = async () => {
-    try {
-      const data = await getallDriver();
-      setDrivers(data);
-    } catch (error) {
-      console.error('Failed to fetch traders', error);
-    }
-  };
+const fetchDrivers = async () => {
+  try {
+    const data = await getallDriver();
+    setDrivers(data);
+  } catch (error) {
+    console.error('Failed to fetch drivers', error);
+  }
+};
 
-
+const fetchCars = async () => {
+  try {
+    const data = await getallCars();
+    setCars(data);
+  } catch (error) {
+    console.error('Failed to fetch cars', error);
+  }
+};
 
 const handleSaveDriver = async (payload) => {
   try {
@@ -207,6 +217,8 @@ const handleSaveDriver = async (payload) => {
                   headLabel={[
                     { id: 'name', label: 'Name' },
                     { id: 'mobile', label: 'Mobile No.' },
+                      { id: 'car_number', label: 'Assigned Vehicle' },
+  { id: 'max_capacity_cages', label: 'Cage Capacity' },
                     { id: 'monthly_salary', label: 'Monthly Salary' },
                     { id: 'status', label: 'Status' },
                     { id: '' },
@@ -291,11 +303,12 @@ const handleSaveDriver = async (payload) => {
 
 
       <EditDriverDialog
-        open={openDialog}
-        driver={selectedDriver}
-        onClose={() => setOpenDialog(false)}
-        onSave={handleSaveDriver}
-      />
+  open={openDialog}
+  driver={selectedDriver}
+  cars={cars}
+  onClose={() => setOpenDialog(false)}
+  onSave={handleSaveDriver}
+/>
 
     </Container>
   );

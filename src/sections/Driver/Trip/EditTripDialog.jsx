@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react';
 import { Marker, GoogleMap, useJsApiLoader } from '@react-google-maps/api';
 
 import Stack from '@mui/material/Stack';
+import Alert from '@mui/material/Alert';
 import Dialog from '@mui/material/Dialog';
 import Button from '@mui/material/Button';
 import TextField from '@mui/material/TextField';
@@ -46,7 +47,11 @@ export default function EditTripDialog({ open, onClose, trip, onSave }) {
 
   const [brokers, setBrokers] = useState([]);
 
-
+  const hasAssignedCar = (selectedDriver) =>
+    Boolean(
+      selectedDriver?.car_id != null &&
+      Number(selectedDriver?.max_capacity_cages) > 0
+    );
 
   const [sourceDriver, setSourceDriver] = useState(null);
 
@@ -592,9 +597,11 @@ export default function EditTripDialog({ open, onClose, trip, onSave }) {
     farmNumber.trim() !== '';
 
   const isFormValid =
-    sourceType === 'broker'
-      ? brokerStageOneIsValid
-      : Boolean(driver) &&
+  sourceType === 'broker'
+    ? brokerStageOneIsValid &&
+      (!brokerStageTwoIsComplete || hasAssignedCar(brokerDriver))
+    : Boolean(driver) &&
+      hasAssignedCar(driver) &&
       birdsAreValid &&
       rateIsValid &&
       dateIsValid &&
@@ -633,8 +640,8 @@ export default function EditTripDialog({ open, onClose, trip, onSave }) {
         trip_time: time,
         trip_date: dayjs(date).format('YYYY-MM-DD'),
         supervisor_number: supervisorNumber.trim() || null,
-farm_name: farmName.trim() || null,
-farm_location: farmLocation.trim() || null,
+        farm_name: farmName.trim() || null,
+        farm_location: farmLocation.trim() || null,
         farm_number: farmNumber.trim() || null,
       };
 
@@ -1138,12 +1145,12 @@ farm_location: farmLocation.trim() || null,
                         <Grid item xs={12} sm={6}>
 
                           <TextField
-  fullWidth
-  label="Farm Name"
-  value={farmName}
-  onChange={(e) => setFarmName(e.target.value)}
-  placeholder="Enter farm name"
-/>
+                            fullWidth
+                            label="Farm Name"
+                            value={farmName}
+                            onChange={(e) => setFarmName(e.target.value)}
+                            placeholder="Enter farm name"
+                          />
 
                         </Grid>
 
@@ -1231,11 +1238,10 @@ farm_location: farmLocation.trim() || null,
 
                             value={brokerDriver}
 
-                            onChange={(event, value) =>
-
-                              setBrokerDriver(value)
-
-                            }
+                            onChange={(event, value) => {
+  setBrokerDriver(value);
+  setSubmitted(false);
+}}
 
                             getOptionLabel={(option) => option?.name || ''}
 
@@ -1267,7 +1273,14 @@ farm_location: farmLocation.trim() || null,
 
                         </Grid>
 
-
+                            {brokerDriver && !hasAssignedCar(brokerDriver) && (
+  <Grid item xs={12}>
+    <Alert severity="error">
+      This driver does not have a vehicle assigned.
+      Please assign a car to the driver before completing this trip.
+    </Alert>
+  </Grid>
+)}
 
                         <Grid item xs={12} sm={6}>
 
@@ -1805,7 +1818,10 @@ farm_location: farmLocation.trim() || null,
 
                     value={driver}
 
-                    onChange={(event, value) => setDriver(value)}
+                    onChange={(event, value) => {
+                      setDriver(value);
+                      setSubmitted(false);
+                    }}
 
                     getOptionLabel={(option) => option?.name || ''}
 
@@ -1845,6 +1861,14 @@ farm_location: farmLocation.trim() || null,
 
                 </Grid>
 
+                    {driver && !hasAssignedCar(driver) && (
+  <Grid item xs={12}>
+    <Alert severity="error">
+      This driver does not have a vehicle assigned.
+      Please assign a car to the driver before creating this trip.
+    </Alert>
+  </Grid>
+)}
 
 
                 <Grid item xs={12} sm={6}>
@@ -1921,11 +1945,11 @@ farm_location: farmLocation.trim() || null,
 
 
 
-                
 
 
 
-                
+
+
 
 
 

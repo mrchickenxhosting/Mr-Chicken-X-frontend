@@ -44,6 +44,16 @@ export default function UserTableRow({
 
         <TableCell>{row.mobile}</TableCell>
 
+        <TableCell>
+  {row.car_number || 'Not assigned'}
+</TableCell>
+
+<TableCell>
+  {row.max_capacity_cages != null
+    ? `${row.max_capacity_cages} cages`
+    : '—'}
+</TableCell>
+
 
 <TableCell>
   {row.monthly_salary != null

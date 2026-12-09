@@ -26,7 +26,6 @@ import {
 
 // ----------------------------------------------------------------------
 
-const CAGE_COUNT = 80;
 const COLORS = ['RED', 'BLUE', 'BLACK'];
 
 const COLOR_BUTTON_MAP = {
@@ -51,6 +50,8 @@ export default function TripCageEntry() {
   const [openLocationDialog, setOpenLocationDialog] = useState(false);
   const [coords, setCoords] = useState(null);
   const [openColorSelect, setOpenColorSelect] = useState(false);
+  const cageCount = Number(trip?.max_capacity_cages) || 0;
+
 
 const COLOR_DOT_MAP = {
   RED: 'error.main',
@@ -304,7 +305,7 @@ const COLOR_DOT_MAP = {
 
       {trip && (
         <Grid container spacing={2}>
-          {Array.from({ length: CAGE_COUNT }).map((_, i) => {
+          {Array.from({ length: cageCount }).map((_, i) => {
             const cageNo = i + 1;
             const cage = cageData[cageNo];
             const totals = getTotals(cage);
