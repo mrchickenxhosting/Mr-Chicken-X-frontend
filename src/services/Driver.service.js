@@ -55,6 +55,26 @@ export const getTripCages = async (tripId) => {
   return response.data;
 };
 
+// Remove weak / mortality birds and register replacements in Cage X
+export const removeWeakBirds = async ({
+  tripId,
+  cageNumber,
+  color,
+  bird_count,
+  reason,
+}) => {
+  const response = await axios.post(
+    `driver/trips/${tripId}/cages/${cageNumber}/remove-weak-birds`,
+    {
+      color,       // RED | BLUE | BLACK
+      bird_count,  // Number of birds removed
+      reason,      // WEAK | MORTALITY
+    }
+  );
+
+  return response.data;
+};
+
 export const sellToCustomer = async ({
   tripId,
 

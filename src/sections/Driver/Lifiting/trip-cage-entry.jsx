@@ -1,4 +1,5 @@
-import { useState, useEffect } from 'react';
+
+import { useRef, useState, useEffect } from 'react';
 import { Marker, GoogleMap, useJsApiLoader } from '@react-google-maps/api';
 
 import {
@@ -7,6 +8,7 @@ import {
   Stack,
   Dialog,
   Button,
+  MenuItem,
   TextField,
   Typography,
   DialogTitle,
@@ -21,21 +23,30 @@ import {
   getTripCages,
   addCageEntry,
   completeTrip,
+  removeWeakBirds,
   getassignedTrips,
 } from 'src/services/Driver.service';
 
 // ----------------------------------------------------------------------
 
 const COLORS = ['RED', 'BLUE', 'BLACK'];
+const ALL_COLORS = ['DEFAULT', ...COLORS];
 
 const COLOR_BUTTON_MAP = {
+  DEFAULT: 'inherit',
   RED: 'error',
   BLUE: 'info',
   BLACK: 'inherit',
 };
 
-const FALLBACK_CENTER = { lat: 23.0225, lng: 72.5714 };
+const COLOR_DOT_MAP = {
+  DEFAULT: 'grey.500',
+  RED: 'error.main',
+  BLUE: 'info.main',
+  BLACK: 'grey.800',
+};
 
+const FALLBACK_CENTER = { lat: 23.0225, lng: 72.5714 };
 
 // ----------------------------------------------------------------------
 
@@ -43,41 +54,118 @@ export default function TripCageEntry() {
   const [trips, setTrips] = useState([]);
   const [trip, setTrip] = useState(null);
   const [saving, setSaving] = useState(false);
+
   const [selectedCage, setSelectedCage] = useState(null);
   const [selectedColor, setSelectedColor] = useState(null);
+
   const [openDialog, setOpenDialog] = useState(false);
   const [isPostLiftEdit, setIsPostLiftEdit] = useState(false);
+
   const [openLocationDialog, setOpenLocationDialog] = useState(false);
   const [coords, setCoords] = useState(null);
+
   const [openColorSelect, setOpenColorSelect] = useState(false);
-  const cageCount = Number(trip?.max_capacity_cages) || 0;
 
+  // Weak bird / mortality states
+  const [openWeakBirdDialog, setOpenWeakBirdDialog] = useState(false);
+  const [weakBirdSaving, setWeakBirdSaving] = useState(false);
 
-const COLOR_DOT_MAP = {
-  RED: 'error.main',
-  BLUE: 'info.main',
-  BLACK: 'grey.800',
-};
+  const [weakBirdForm, setWeakBirdForm] = useState({
+    color: '',
+    bird_count: '',
+    reason: 'WEAK',
+  });
+
   const [cageData, setCageData] = useState({});
+  const [cageXCount, setCageXCount] = useState(0);
 
   const [form, setForm] = useState({
     chickens: '',
     weight: '',
   });
 
+  // Prevent normal single-click from firing before double-click.
+  const clickTimer = useRef(null);
 
+  const cageCount = Number(trip?.max_capacity_cages) || 0;
 
   const { isLoaded } = useJsApiLoader({
     googleMapsApiKey: import.meta.env.VITE_GOOGLE_MAPS_KEY,
   });
+
+  const isLifted = trip?.status === 'LIFTED';
+
   // ----------------------------------------------------------------------
   // LOAD ASSIGNED TRIPS
 
   useEffect(() => {
-    getassignedTrips().then((res) => setTrips(res || []));
+    getassignedTrips()
+      .then((res) => setTrips(res || []))
+      .catch(() => alert('Failed to load assigned trips'));
+
+    return () => {
+      if (clickTimer.current) {
+        clearTimeout(clickTimer.current);
+      }
+    };
   }, []);
 
-  const isLifted = trip?.status === 'LIFTED';
+  // ----------------------------------------------------------------------
+  // GET AVAILABLE COLOURS IN A CAGE
+  // NEW API STRUCTURE:
+  // cageData[cageNo].colors[color]
+
+  const getAvailableCageColors = (cageNo) => {
+    const cage = cageData[cageNo];
+
+    if (!cage?.colors) return [];
+
+    return ALL_COLORS.filter(
+      (color) =>
+        Array.isArray(cage.colors[color]) &&
+        cage.colors[color].length > 0
+    );
+  };
+
+  // ----------------------------------------------------------------------
+  // GET CAGE X COUNT FROM API RESPONSE
+
+  const getCageXCountFromResponse = (response, data) => {
+    const directCount =
+      response?.cage_x_count ??
+      response?.cageXCount ??
+      data?.cage_x_count ??
+      data?.cageXCount;
+
+    if (directCount !== undefined && directCount !== null) {
+      return Number(directCount) || 0;
+    }
+
+    // Fallback: read the count from cage entries if provided.
+    return Object.values(data || {}).reduce(
+      (maximum, cage) =>
+        Math.max(maximum, Number(cage?.cage_x_count) || 0),
+      0
+    );
+  };
+
+  // ----------------------------------------------------------------------
+  // LOAD / REFRESH CAGE DATA
+
+  const refreshCageData = async (tripId) => {
+    const response = await getTripCages(tripId);
+
+    const data = response?.cageData || response?.cages || {};
+
+    setCageData(data);
+
+    const backendCageXCount = getCageXCountFromResponse(
+      response,
+      data
+    );
+
+    setCageXCount(backendCageXCount);
+  };
 
   // ----------------------------------------------------------------------
   // TRIP SELECT
@@ -85,20 +173,21 @@ const COLOR_DOT_MAP = {
   const handleTripChange = async (_, value) => {
     setTrip(value);
     setCageData({});
+    setCageXCount(0);
     setSelectedCage(null);
+    setSelectedColor(null);
 
     if (!value) return;
 
     try {
-      const cages = await getTripCages(value.id);
-      setCageData(cages || {});
+      await refreshCageData(value.id);
     } catch {
       alert('Failed to load cages');
     }
   };
 
   // ----------------------------------------------------------------------
-  // OPEN CAGE
+  // OPEN NORMAL CAGE ENTRY
 
   const handleCageClick = (cageNo) => {
     setSelectedCage(cageNo);
@@ -106,9 +195,15 @@ const COLOR_DOT_MAP = {
     setIsPostLiftEdit(isLifted);
 
     const cage = cageData[cageNo];
+    const defaultEntries = cage?.colors?.DEFAULT || [];
 
-    if (cage?.DEFAULT?.length) {
-      setForm(cage.DEFAULT[0]);
+    if (defaultEntries.length > 0) {
+      const lastEntry = defaultEntries[defaultEntries.length - 1];
+
+      setForm({
+        chickens: lastEntry.chickens ?? '',
+        weight: lastEntry.weight ?? '',
+      });
     } else {
       setForm({ chickens: '', weight: '' });
     }
@@ -117,38 +212,157 @@ const COLOR_DOT_MAP = {
   };
 
   // ----------------------------------------------------------------------
-  // COLOR SELECT
+  // DOUBLE CLICK - OPEN WEAK BIRD DIALOG
 
+  const handleCageDoubleClick = (cageNo) => {
+    if (clickTimer.current) {
+      clearTimeout(clickTimer.current);
+      clickTimer.current = null;
+    }
 
-  const selectColor = (color) => {
-    setSelectedColor(color);
-    const colorEntries = cageData[selectedCage]?.[color] || [];
-    const entry = colorEntries[colorEntries.length - 1];
-    setForm(entry || { chickens: '', weight: '' });
+    if (isLifted) {
+      alert('Weak bird removal is only allowed before completing lifting.');
+      return;
+    }
+
+    const availableColors = getAvailableCageColors(cageNo);
+
+    if (availableColors.length === 0) {
+      alert('Please add birds to this cage before removing birds.');
+      return;
+    }
+
+    setSelectedCage(cageNo);
+
+    setWeakBirdForm({
+      color: availableColors.length === 1 ? availableColors[0] : '',
+      bird_count: '',
+      reason: 'WEAK',
+    });
+
+    setOpenWeakBirdDialog(true);
   };
 
   // ----------------------------------------------------------------------
-  // SAVE WITH EXTRA VALIDATION
+  // CAGE CLICK HANDLERS
+
+  const handleCageSingleClick = (cageNo) => {
+    if (clickTimer.current) {
+      clearTimeout(clickTimer.current);
+    }
+
+    clickTimer.current = setTimeout(() => {
+      handleCageClick(cageNo);
+      clickTimer.current = null;
+    }, 250);
+  };
+
+  // ----------------------------------------------------------------------
+  // REMOVE WEAK BIRDS / MORTALITY
+
+  const handleRemoveWeakBirds = async () => {
+    const quantity = Number(weakBirdForm.bird_count);
+
+    const availableColors = getAvailableCageColors(selectedCage);
+
+    if (availableColors.length === 0) {
+      alert('This cage has no bird entries.');
+      return;
+    }
+
+    if (
+      !weakBirdForm.color ||
+      !availableColors.includes(weakBirdForm.color)
+    ) {
+      alert('Please select a valid bird colour.');
+      return;
+    }
+
+    if (!Number.isInteger(quantity) || quantity <= 0) {
+      alert('Please enter a valid bird quantity.');
+      return;
+    }
+
+    if (!weakBirdForm.reason) {
+      alert('Please select a reason.');
+      return;
+    }
+
+    try {
+      setWeakBirdSaving(true);
+
+      await removeWeakBirds({
+        tripId: trip.id,
+        cageNumber: selectedCage,
+        color: weakBirdForm.color,
+        bird_count: quantity,
+        reason: weakBirdForm.reason,
+      });
+
+      await refreshCageData(trip.id);
+
+      setOpenWeakBirdDialog(false);
+
+      alert(
+        `${quantity} bird(s) recorded successfully.\nReason: ${weakBirdForm.reason}`
+      );
+    } catch (err) {
+      alert(
+        err?.response?.data?.message ||
+          err?.message ||
+          'Failed to record weak birds'
+      );
+    } finally {
+      setWeakBirdSaving(false);
+    }
+  };
+
+  // ----------------------------------------------------------------------
+  // COLOR SELECT FOR NORMAL ENTRY
+
+  const selectColor = (color) => {
+    setSelectedColor(color);
+
+    const colorEntries =
+      cageData[selectedCage]?.colors?.[color] || [];
+
+    const entry = colorEntries[colorEntries.length - 1];
+
+    setForm(
+      entry
+        ? {
+            chickens: entry.chickens ?? '',
+            weight: entry.weight ?? '',
+          }
+        : { chickens: '', weight: '' }
+    );
+  };
+
+  // ----------------------------------------------------------------------
+  // SAVE NORMAL CAGE ENTRY
 
   const handleSave = async () => {
     const color = selectedColor || 'DEFAULT';
-    const existing = cageData[selectedCage]?.[color]?.at(-1);
 
-    // Extra validation ONLY if same color already exists
+    const existingEntries =
+      cageData[selectedCage]?.colors?.[color] || [];
+
+    const existing = existingEntries[existingEntries.length - 1];
+
     if (isPostLiftEdit && existing) {
-      if (Number(form.chickens) < existing.chickens) {
+      if (Number(form.chickens) < Number(existing.chickens)) {
         alert('❌ Cannot reduce bird count after lifting');
         return;
       }
 
-      if (Number(form.weight) < existing.weight) {
+      if (Number(form.weight) < Number(existing.weight)) {
         alert('❌ Cannot reduce weight after lifting');
         return;
       }
     }
 
     try {
-      setSaving(true); // 🔥 START LOADING
+      setSaving(true);
 
       await addCageEntry({
         tripId: trip.id,
@@ -159,33 +373,22 @@ const COLOR_DOT_MAP = {
         isPostLiftEdit,
       });
 
-      setCageData((prev) => {
-        const cage = prev[selectedCage] || {};
-        const entry = {
-          chickens: Number(form.chickens),
-          weight: Number(form.weight),
-        };
-
-        return {
-          ...prev,
-          [selectedCage]: {
-            ...cage,
-            [color]:
-              color === 'DEFAULT'
-                ? [entry]
-                : [...(cage[color] || []), entry],
-          },
-        };
-      });
+      // Refresh from backend to preserve replacement metadata.
+      await refreshCageData(trip.id);
 
       setOpenDialog(false);
     } catch (err) {
-      alert('❌ Failed to save');
+      alert(
+        err?.response?.data?.message ||
+          '❌ Failed to save'
+      );
     } finally {
-      setSaving(false); // 🔥 STOP LOADING
+      setSaving(false);
     }
   };
 
+  // ----------------------------------------------------------------------
+  // LOCATION
 
   const openAddLocation = () => {
     if (trip?.farmer_latitude && trip?.farmer_longitude) {
@@ -216,8 +419,6 @@ const COLOR_DOT_MAP = {
         longitude: coords.lng,
       });
 
-
-
       alert('✅ Farmer location updated successfully');
       setOpenLocationDialog(false);
     } catch {
@@ -226,56 +427,111 @@ const COLOR_DOT_MAP = {
   };
 
   // ----------------------------------------------------------------------
-  // RESET (BLOCKED AFTER LIFT)
+  // RESET CAGE
 
   const handleResetCage = async () => {
     if (isLifted) return;
 
-    await resetCage({
-      tripId: trip.id,
-      cageNumber: selectedCage,
-    });
+    try {
+      await resetCage({
+        tripId: trip.id,
+        cageNumber: selectedCage,
+      });
 
-    setCageData((prev) => {
-      const copy = { ...prev };
-      delete copy[selectedCage];
-      return copy;
-    });
+      await refreshCageData(trip.id);
 
-    setOpenDialog(false);
+      setOpenDialog(false);
+    } catch (err) {
+      alert(
+        err?.response?.data?.message ||
+          'Failed to reset cage'
+      );
+    }
   };
 
   // ----------------------------------------------------------------------
   // TOTALS
+  // NEW API STRUCTURE:
+  // cage.colors contains the colour entry arrays.
 
-  const getTotals = (cage) =>
-    Object.values(cage || {})
+  const getTotals = (cage) => {
+    if (!cage?.colors) {
+      return { chickens: 0, weight: 0 };
+    }
+
+    return Object.values(cage.colors)
+      .filter(Array.isArray)
       .flat()
       .reduce(
         (a, c) => ({
-          chickens: a.chickens + c.chickens,
-          weight: a.weight + c.weight,
+          chickens: a.chickens + Number(c.chickens || 0),
+          weight: a.weight + Number(c.weight || 0),
         }),
         { chickens: 0, weight: 0 }
       );
+  };
 
-  const overallTotals = Object.values(cageData).reduce(
-    (a, c) => {
-      const t = getTotals(c);
-      return {
-        chickens: a.chickens + t.chickens,
-        weight: a.weight + t.weight,
-      };
-    },
-    { chickens: 0, weight: 0 }
-  );
+  const overallTotals = Object.entries(cageData)
+    .filter(
+      ([key, value]) =>
+        /^\d+$/.test(key) &&
+        value &&
+        typeof value === 'object'
+    )
+    .reduce(
+      (a, [, cage]) => {
+        const totals = getTotals(cage);
 
+        return {
+          chickens: a.chickens + totals.chickens,
+          weight: a.weight + totals.weight,
+        };
+      },
+      { chickens: 0, weight: 0 }
+    );
 
   // ----------------------------------------------------------------------
+  // REPLACEMENT COUNT FOR EACH CAGE
+
+const getReplacementCount = (cageNo) =>
+  Number(cageData[cageNo]?.replacement_count || 0);
+
+  // ----------------------------------------------------------------------
+  // COMPLETE LIFTING
+
+  const handleCompleteLifting = async () => {
+    if (!window.confirm('Are you sure you want to complete lifting?')) {
+      return;
+    }
+
+    try {
+      setSaving(true);
+
+      const res = await completeTrip(trip.id);
+
+      alert(
+        `Trip Lifted!\nBirds: ${res.totalBirds}\nWeight: ${res.totalWeight}`
+      );
+
+      setTrip({ ...trip, status: 'LIFTED' });
+    } catch (err) {
+      alert(
+        err?.response?.data?.message ||
+          'Failed to complete lifting'
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // ----------------------------------------------------------------------
+  // UI
 
   return (
     <Stack spacing={3}>
       <Typography variant="h5">Trip Cage Entry</Typography>
+
+      {/* TRIP SELECTION */}
 
       <Stack direction="row" spacing={2} alignItems="center">
         <Autocomplete
@@ -283,17 +539,19 @@ const COLOR_DOT_MAP = {
           options={trips}
           value={trip}
           onChange={handleTripChange}
-  getOptionLabel={(o) => {
-    if (!o) return '';
+          getOptionLabel={(o) => {
+            if (!o) return '';
 
-    const sourceName =
-      o.source_type === 'driver'
-        ? `🚛 ${o.source_driver_name || '-'}`
-        : `👨‍🌾 ${o.farmer_name || '-'}`;
+            const sourceName =
+              o.source_type === 'driver'
+                ? `🚛 ${o.source_driver_name || '-'}`
+                : `👨‍🌾 ${o.farmer_name || '-'}`;
 
-    return `Trip #${o.id} • ${o.total_birds} birds • ${sourceName}`;
-  }}
-          renderInput={(p) => <TextField {...p} label="Select Trip" />}
+            return `Trip #${o.id} • ${o.total_birds} birds • ${sourceName}`;
+          }}
+          renderInput={(p) => (
+            <TextField {...p} label="Select Trip" />
+          )}
         />
 
         {trip && (
@@ -303,18 +561,28 @@ const COLOR_DOT_MAP = {
         )}
       </Stack>
 
+      {/* CAGES */}
+
       {trip && (
         <Grid container spacing={2}>
           {Array.from({ length: cageCount }).map((_, i) => {
             const cageNo = i + 1;
             const cage = cageData[cageNo];
             const totals = getTotals(cage);
+            const replacementCount = getReplacementCount(cageNo);
+
+            const normalBirdCount = Math.max(
+              0,
+              totals.chickens - replacementCount
+            );
+
+            const availableColors = getAvailableCageColors(cageNo);
 
             return (
               <Grid item xs={4} sm={3} md={2} lg={1.5} key={cageNo}>
-
                 <Card
-                  onClick={() => handleCageClick(cageNo)}
+                  onClick={() => handleCageSingleClick(cageNo)}
+                  onDoubleClick={() => handleCageDoubleClick(cageNo)}
                   sx={{
                     height: 110,
                     cursor: 'pointer',
@@ -323,9 +591,14 @@ const COLOR_DOT_MAP = {
                     alignItems: 'center',
                     justifyContent: 'center',
                     position: 'relative',
+                    userSelect: 'none',
+                    border: replacementCount
+                      ? '2px solid #FBC02D'
+                      : 'none',
                   }}
                 >
-                  {/* COLOR DOTS */}
+                  {/* COLOUR DOTS */}
+
                   <Stack
                     direction="row"
                     spacing={0.5}
@@ -335,46 +608,77 @@ const COLOR_DOT_MAP = {
                       right: 6,
                     }}
                   >
-                    {cage?.RED?.length > 0 && (
-                      <Stack
-                        sx={{
-                          width: 10,
-                          height: 10,
-                          borderRadius: '50%',
-                          bgcolor: 'error.main',
-                        }}
-                      />
-                    )}
-
-                    {cage?.BLUE?.length > 0 && (
-                      <Stack
-                        sx={{
-                          width: 10,
-                          height: 10,
-                          borderRadius: '50%',
-                          bgcolor: 'info.main',
-                        }}
-                      />
-                    )}
-
-                    {cage?.BLACK?.length > 0 && (
-                      <Stack
-                        sx={{
-                          width: 10,
-                          height: 10,
-                          borderRadius: '50%',
-                          bgcolor: 'grey.800',
-                        }}
-                      />
+                    {ALL_COLORS.map(
+                      (color) =>
+                        availableColors.includes(color) && (
+                          <Stack
+                            key={color}
+                            sx={{
+                              width: 10,
+                              height: 10,
+                              borderRadius: '50%',
+                              bgcolor: COLOR_DOT_MAP[color],
+                            }}
+                          />
+                        )
                     )}
                   </Stack>
 
+                  {/* REPLACEMENT INDICATOR */}
+
+                  {replacementCount > 0 && (
+                    <Typography
+                      variant="caption"
+                      sx={{
+                        position: 'absolute',
+                        top: 5,
+                        left: 6,
+                        bgcolor: '#FBC02D',
+                        color: '#212121',
+                        fontWeight: 800,
+                        px: 0.7,
+                        borderRadius: 1,
+                      }}
+                    >
+                      +{replacementCount}
+                    </Typography>
+                  )}
+
                   <Stack alignItems="center" spacing={0.3}>
-                    <Typography variant="subtitle2">#{cageNo}</Typography>
+                    <Typography variant="subtitle2">
+                      #{cageNo}
+                    </Typography>
+
                     {cage && (
                       <>
-                        <Typography variant="caption">🐔 {totals.chickens}</Typography>
-                        <Typography variant="caption">⚖ {totals.weight} kg</Typography>
+                        <Stack
+                          direction="row"
+                          alignItems="center"
+                          spacing={0.5}
+                        >
+                          <Typography variant="caption" fontWeight={700}>
+                            🐔 {normalBirdCount}
+                          </Typography>
+
+                          {replacementCount > 0 && (
+                            <Typography
+                              variant="caption"
+                              fontWeight={800}
+                              sx={{
+                                color: '#ED9B00',
+                                bgcolor: '#FFF3CD',
+                                px: 0.5,
+                                borderRadius: 0.5,
+                              }}
+                            >
+                              +{replacementCount}
+                            </Typography>
+                          )}
+                        </Stack>
+
+                        <Typography variant="caption">
+                          ⚖ {totals.weight.toFixed(2)} kg
+                        </Typography>
                       </>
                     )}
                   </Stack>
@@ -385,97 +689,127 @@ const COLOR_DOT_MAP = {
         </Grid>
       )}
 
+      {/* CAGE X TRACKER */}
+
+      {trip && (
+        <Card
+          sx={{
+            p: 2,
+            border: '2px dashed',
+            borderColor: 'warning.main',
+            bgcolor: 'warning.lighter',
+          }}
+        >
+          <Stack
+            direction="row"
+            alignItems="center"
+            justifyContent="space-between"
+          >
+            <Stack spacing={0.5}>
+              <Typography variant="h6">
+                Cage X
+              </Typography>
+
+              <Typography variant="caption" color="text.secondary">
+                Replacement birds only • No weight recorded
+              </Typography>
+            </Stack>
+
+            <Typography
+              variant="h5"
+              fontWeight="bold"
+              color="warning.dark"
+            >
+              🐔 {cageXCount} birds
+            </Typography>
+          </Stack>
+        </Card>
+      )}
+
+      {/* TOTALS */}
+
       {trip && (
         <Card sx={{ p: 2 }}>
-          <Stack direction="row" spacing={4} alignItems="center">
-            <Typography><b>Total Birds:</b> {overallTotals.chickens}</Typography>
+          <Stack
+            direction={{ xs: 'column', sm: 'row' }}
+            spacing={3}
+            alignItems={{ xs: 'flex-start', sm: 'center' }}
+          >
             <Typography>
-              <b>Total Weight:</b> {overallTotals.weight?.toFixed(2)} kg
+              <b>Total Birds:</b> {overallTotals.chickens}
+            </Typography>
+
+            <Typography>
+              <b>Total Weight:</b> {overallTotals.weight.toFixed(2)} kg
             </Typography>
 
             <Button
               variant="contained"
               color="success"
-              disabled={isLifted}
-              onClick={async () => {
-                const res = await completeTrip(trip.id);
-                alert(`Trip Lifted!\nBirds: ${res.totalBirds}\nWeight: ${res.totalWeight}`);
-                setTrip({ ...trip, status: 'LIFTED' });
-              }}
+              disabled={isLifted || saving}
+              onClick={handleCompleteLifting}
             >
-              Complete Lifting
+              {saving ? 'Please wait...' : 'Complete Lifting'}
             </Button>
           </Stack>
         </Card>
       )}
 
-      <Dialog open={openDialog} onClose={() => setOpenDialog(false)}>
-<DialogTitle
-  sx={{
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  }}
->
-  <span>
-    Cage #{selectedCage}
-    {isPostLiftEdit && ' ⚠️ Post-Lift Edit'}
-  </span>
+      {/* NORMAL CAGE ENTRY DIALOG */}
 
-  {/* RIGHT SIDE INDICATOR */}
-  <Stack direction="row" alignItems="center" spacing={1}>
-    {selectedColor && (
-      <>
-       <Stack
-  sx={{
-    width: 10,
-    height: 10,
-    borderRadius: '50%',
-    bgcolor: COLOR_DOT_MAP[selectedColor] || 'transparent',
-  }}
-/>
-        <Typography variant="caption">
-          {selectedColor}
-        </Typography>
-      </>
-    )}
+      <Dialog
+        open={openDialog}
+        onClose={() => setOpenDialog(false)}
+      >
+        <DialogTitle
+          sx={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+          }}
+        >
+          <span>
+            Cage #{selectedCage}
+            {isPostLiftEdit && ' ⚠️ Post-Lift Edit'}
+          </span>
 
-    {!selectedColor && (
-      <Typography variant="caption" color="text.secondary">
-        Normal
-      </Typography>
-    )}
-  </Stack>
-</DialogTitle>
+          <Stack direction="row" alignItems="center" spacing={1}>
+            {selectedColor && (
+              <>
+                <Stack
+                  sx={{
+                    width: 10,
+                    height: 10,
+                    borderRadius: '50%',
+                    bgcolor: COLOR_DOT_MAP[selectedColor] || 'transparent',
+                  }}
+                />
+
+                <Typography variant="caption">
+                  {selectedColor}
+                </Typography>
+              </>
+            )}
+
+            {!selectedColor && (
+              <Typography variant="caption" color="text.secondary">
+                Normal
+              </Typography>
+            )}
+          </Stack>
+        </DialogTitle>
 
         <DialogContent>
           <Stack spacing={2} mt={1}>
-            {/* <Stack direction="row" spacing={1}>
-              <Button
-                variant={!selectedColor ? 'contained' : 'outlined'}
-                onClick={selectDefault}
-              >
-                Normal
-              </Button>
-
-              {COLORS.map((c) => (
-                <Button
-                  key={c}
-                  variant={selectedColor === c ? 'contained' : 'outlined'}
-                  color={COLOR_BUTTON_MAP[c]}
-                  onClick={() => selectColor(c)}
-                >
-                  {c}
-                </Button>
-              ))}
-            </Stack> */}
-
             <TextField
               label="Birds"
               type="number"
               value={form.chickens}
               onChange={(e) =>
-                setForm((p) => ({ ...p, chickens: e.target.value }))
+                setForm((p) => ({
+                  ...p,
+                  chickens: e.target.value,
+                }))
               }
             />
 
@@ -484,67 +818,215 @@ const COLOR_DOT_MAP = {
               type="number"
               value={form.weight}
               onChange={(e) =>
-                setForm((p) => ({ ...p, weight: e.target.value }))
+                setForm((p) => ({
+                  ...p,
+                  weight: e.target.value,
+                }))
               }
             />
           </Stack>
         </DialogContent>
+
         <Button
           variant="text"
           onClick={() => setOpenColorSelect(true)}
         >
           + Add more birds
         </Button>
-        <DialogActions>
-          <Button onClick={() => setOpenDialog(false)}>Cancel</Button>
 
-          <Button color="error" disabled={isLifted} onClick={handleResetCage}>
+        <DialogActions>
+          <Button onClick={() => setOpenDialog(false)}>
+            Cancel
+          </Button>
+
+          <Button
+            color="error"
+            disabled={isLifted}
+            onClick={handleResetCage}
+          >
             Reset Cage
           </Button>
 
           <Button
             variant="contained"
             onClick={handleSave}
-            disabled={!form.chickens || !form.weight || saving}
+            disabled={
+              !form.chickens ||
+              !form.weight ||
+              saving
+            }
           >
             {saving ? 'Saving...' : 'Save'}
           </Button>
-
         </DialogActions>
       </Dialog>
 
+      {/* WEAK BIRD / MORTALITY DIALOG */}
+
       <Dialog
-  open={openColorSelect}
-  onClose={() => setOpenColorSelect(false)}
->
-  <DialogTitle>Select Bird Type</DialogTitle>
+        open={openWeakBirdDialog}
+        onClose={() => {
+          if (!weakBirdSaving) {
+            setOpenWeakBirdDialog(false);
+          }
+        }}
+        fullWidth
+        maxWidth="xs"
+      >
+        <DialogTitle>
+          Cage #{selectedCage} – Bird Removal
+        </DialogTitle>
 
-  <DialogContent>
-    <Stack direction="row" spacing={2} mt={1}>
-      {COLORS.map((c) => (
-        <Button
-          key={c}
-          variant="contained"
-          color={COLOR_BUTTON_MAP[c]}
-          onClick={() => {
-            selectColor(c);     // 🔥 SAME OLD LOGIC
-            setOpenColorSelect(false);
-          }}
-        >
-          {c}
-        </Button>
-      ))}
-    </Stack>
-  </DialogContent>
-</Dialog>
+        <DialogContent>
+          <Stack spacing={2} mt={1}>
+            <Typography variant="body2" color="text.secondary">
+              Select the colour from which weak or mortality birds
+              are being removed.
+            </Typography>
 
-      <Dialog open={openLocationDialog} onClose={() => setOpenLocationDialog(false)} fullWidth maxWidth="md">
+            {/* SHOW COLOUR SELECTOR ONLY WHEN MULTIPLE COLOURS EXIST */}
+
+            {getAvailableCageColors(selectedCage).length > 1 && (
+              <>
+                <Typography variant="subtitle2">
+                  Select Bird Colour *
+                </Typography>
+
+                <Stack direction="row" spacing={1} flexWrap="wrap">
+                  {getAvailableCageColors(selectedCage).map((color) => (
+                    <Button
+                      key={color}
+                      variant={
+                        weakBirdForm.color === color
+                          ? 'contained'
+                          : 'outlined'
+                      }
+                      color={COLOR_BUTTON_MAP[color]}
+                      onClick={() =>
+                        setWeakBirdForm((prev) => ({
+                          ...prev,
+                          color,
+                        }))
+                      }
+                    >
+                      {color}
+                    </Button>
+                  ))}
+                </Stack>
+              </>
+            )}
+
+            {/* SHOW AUTOMATICALLY SELECTED COLOUR */}
+
+            {getAvailableCageColors(selectedCage).length === 1 && (
+              <Typography variant="body2">
+                Bird Colour: <b>{weakBirdForm.color}</b>
+              </Typography>
+            )}
+
+            <TextField
+              label="Number of Birds"
+              type="number"
+              fullWidth
+              required
+              value={weakBirdForm.bird_count}
+              inputProps={{ min: 1, step: 1 }}
+              onChange={(e) =>
+                setWeakBirdForm((prev) => ({
+                  ...prev,
+                  bird_count: e.target.value,
+                }))
+              }
+            />
+
+            <TextField
+              select
+              label="Reason"
+              fullWidth
+              required
+              value={weakBirdForm.reason}
+              onChange={(e) =>
+                setWeakBirdForm((prev) => ({
+                  ...prev,
+                  reason: e.target.value,
+                }))
+              }
+            >
+              <MenuItem value="WEAK">Weak Bird</MenuItem>
+              <MenuItem value="MORTALITY">Mortality</MenuItem>
+            </TextField>
+          </Stack>
+        </DialogContent>
+
+        <DialogActions>
+          <Button
+            onClick={() => setOpenWeakBirdDialog(false)}
+            disabled={weakBirdSaving}
+          >
+            Cancel
+          </Button>
+
+          <Button
+            variant="contained"
+            color="warning"
+            onClick={handleRemoveWeakBirds}
+            disabled={
+              weakBirdSaving ||
+              !weakBirdForm.color ||
+              !weakBirdForm.bird_count ||
+              !Number.isInteger(Number(weakBirdForm.bird_count)) ||
+              Number(weakBirdForm.bird_count) <= 0
+            }
+          >
+            {weakBirdSaving ? 'Saving...' : 'Confirm Removal'}
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* SELECT BIRD TYPE DIALOG */}
+
+      <Dialog
+        open={openColorSelect}
+        onClose={() => setOpenColorSelect(false)}
+      >
+        <DialogTitle>Select Bird Type</DialogTitle>
+
+        <DialogContent>
+          <Stack direction="row" spacing={2} mt={1}>
+            {COLORS.map((color) => (
+              <Button
+                key={color}
+                variant="contained"
+                color={COLOR_BUTTON_MAP[color]}
+                onClick={() => {
+                  selectColor(color);
+                  setOpenColorSelect(false);
+                }}
+              >
+                {color}
+              </Button>
+            ))}
+          </Stack>
+        </DialogContent>
+      </Dialog>
+
+      {/* LOCATION DIALOG */}
+
+      <Dialog
+        open={openLocationDialog}
+        onClose={() => setOpenLocationDialog(false)}
+        fullWidth
+        maxWidth="md"
+      >
         <DialogTitle>Update Farmer Location</DialogTitle>
 
         <DialogContent sx={{ height: 450 }}>
           {isLoaded && coords && (
             <GoogleMap
-              mapContainerStyle={{ width: '100%', height: '100%' }}
+              mapContainerStyle={{
+                width: '100%',
+                height: '100%',
+              }}
               center={coords}
               zoom={15}
               onClick={(e) =>
@@ -560,13 +1042,19 @@ const COLOR_DOT_MAP = {
         </DialogContent>
 
         <DialogActions>
-          <Button onClick={() => setOpenLocationDialog(false)}>Cancel</Button>
-          <Button variant="contained" onClick={saveUpdatedLocation}>
+          <Button onClick={() => setOpenLocationDialog(false)}>
+            Cancel
+          </Button>
+
+          <Button
+            variant="contained"
+            onClick={saveUpdatedLocation}
+            disabled={!coords}
+          >
             Save Location
           </Button>
         </DialogActions>
       </Dialog>
-
     </Stack>
   );
 }

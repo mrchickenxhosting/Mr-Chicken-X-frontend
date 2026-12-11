@@ -103,6 +103,42 @@ const formatOutstanding = (amount) => {
 };
 
 
+// Current API shape: { cageData: { "1": { replacement_count, colors: { DEFAULT: [...] } } }, cage_x_count }
+// Also accepts the older unwrapped response.
+const normalizeTripCages = (response) => {
+  const rawCages = response?.cageData || response?.cages || response || {};
+
+  const cages = Object.entries(rawCages)
+    .filter(([number, cage]) => /^\d+$/.test(number) && cage && typeof cage === 'object')
+    .map(([number, cage]) => {
+      const colors = cage.colors || cage;
+      const entries = Object.values(colors).filter(Array.isArray).flat();
+      const totals = entries.reduce((total, entry) => ({
+        birds: total.birds + Number(entry?.chickens || 0),
+        weight: total.weight + Number(entry?.weight || 0),
+        originalBirds: total.originalBirds + Number(entry?.original_chickens || 0),
+        originalWeight: total.originalWeight + Number(entry?.original_weight || 0),
+      }), { birds: 0, weight: 0, originalBirds: 0, originalWeight: 0 });
+
+      return {
+        cage_number: Number(number),
+        remaining_birds: totals.birds,
+        remaining_weight: Number(totals.weight.toFixed(3)),
+        original_birds: totals.originalBirds,
+        original_weight: totals.originalWeight,
+        replacement_count: Number(cage.replacement_count || cage.replacementCount || 0),
+        isSoldOut: totals.birds <= 0,
+      };
+    })
+    .sort((a, b) => a.cage_number - b.cage_number);
+
+  return {
+    cages,
+    cageXCount: Number(response?.cage_x_count ?? response?.cageXCount ?? 0),
+  };
+};
+
+
 export default function DriverSalesPage() {
 
   // ================= TRIP =================
@@ -124,6 +160,8 @@ export default function DriverSalesPage() {
   // ================= CAGES =================
 
   const [cages, setCages] = useState([]);
+  const [cageXCount, setCageXCount] = useState(0);
+
 
   const [selectedCages, setSelectedCages] = useState([]);
 
@@ -168,68 +206,46 @@ export default function DriverSalesPage() {
 
   // LOAD CAGES AFTER TRIP SELECT
 
+  const refreshCages = async (tripId = trip?.id) => {
+    if (!tripId) {
+      setCages([]);
+      setCageXCount(0);
+      return;
+    }
+
+    const response = await getTripCages(tripId);
+    const normalized = normalizeTripCages(response);
+    setCages(normalized.cages);
+    setCageXCount(normalized.cageXCount);
+  };
+
   useEffect(() => {
+    if (!trip) {
+      setCages([]);
+      setCageXCount(0);
+      return undefined;
+    }
 
-    if (!trip) return;
-
+    let cancelled = false;
     const fetchCages = async () => {
-
-      const res = await getTripCages(trip.id);
-
-      const cageArray = Object.entries(res || {}).map(
-
-        ([cageNumber, cage]) => {
-
-          let totalRemainingBirds = 0;
-
-          let totalRemainingWeight = 0;
-
-          let totalOriginalBirds = 0;
-
-          let totalOriginalWeight = 0;
-
-          Object.keys(cage || {}).forEach((color) => {
-
-            cage[color]?.forEach((entry) => {
-
-              totalRemainingBirds += Number(entry.chickens || 0);
-
-              totalRemainingWeight += Number(entry.weight || 0);
-
-              totalOriginalBirds += Number(entry.original_chickens || 0);
-
-              totalOriginalWeight += Number(entry.original_weight || 0);
-
-            });
-
-          });
-
-          return {
-
-            cage_number: Number(cageNumber),
-
-            remaining_birds: totalRemainingBirds,
-
-            remaining_weight: totalRemainingWeight,
-
-            original_birds: totalOriginalBirds,
-
-            original_weight: totalOriginalWeight,
-
-            isSoldOut: totalRemainingBirds <= 0
-
-          };
-
+      try {
+        const response = await getTripCages(trip.id);
+        const normalized = normalizeTripCages(response);
+        if (!cancelled) {
+          setCages(normalized.cages);
+          setCageXCount(normalized.cageXCount);
         }
-
-      );
-
-      setCages(cageArray);
-
+      } catch (error) {
+        console.error('Failed to load trip cages:', error);
+        if (!cancelled) {
+          setCages([]);
+          setCageXCount(0);
+          alert(error?.response?.data?.message || 'Failed to load cages');
+        }
+      }
     };
-
     fetchCages();
-
+    return () => { cancelled = true; };
   }, [trip]);
 
   // ----------------------------------------------------------------------
@@ -609,48 +625,7 @@ export default function DriverSalesPage() {
       // -------------------------------
 
       // REFRESH CAGES
-
-      // -------------------------------
-
-      const res = await getTripCages(trip.id);
-
-      const cageArray = Object.entries(res || {}).map(
-
-        ([cageNumber, cage]) => {
-
-          let totalBirds = 0;
-
-          let totalWeight = 0;
-
-          Object.keys(cage || {}).forEach((color) => {
-
-            cage[color]?.forEach((entry) => {
-
-              totalBirds += Number(entry.chickens || 0);
-
-              totalWeight += Number(entry.weight || 0);
-
-            });
-
-          });
-
-          return {
-
-            cage_number: Number(cageNumber),
-
-            remaining_birds: totalBirds,
-
-            remaining_weight: totalWeight,
-
-          };
-
-        }
-
-      );
-
-      setCages(cageArray);
-
-      // -------------------------------
+      await refreshCages(trip.id);
 
       // RESET EVERYTHING
 
@@ -807,12 +782,13 @@ export default function DriverSalesPage() {
             onClick={() => {
 
               setTrip(null);
-
               setTripLocked(false);
-
+              setCages([]);
+              setCageXCount(0);
               setCustomer(null);
-
               setSelectedCages([]);
+              setMode(null);
+              setCreditWarning('');
 
             }}
 
@@ -825,6 +801,15 @@ export default function DriverSalesPage() {
         )}
 
       </Card>
+
+      {trip && (
+        <Card sx={{ px: 2, py: 1.5 }}>
+          <Stack direction="row" justifyContent="space-between" alignItems="center" flexWrap="wrap" gap={1}>
+            <Typography variant="body2" color="text.secondary">Available cages: <b>{cages.length}</b></Typography>
+            <Typography variant="body2" fontWeight={700} color="warning.dark">Cage X: {cageXCount} replacement birds (not a separate sale cage)</Typography>
+          </Stack>
+        </Card>
+      )}
 
       {/* CUSTOMER */}
 
@@ -1090,6 +1075,12 @@ export default function DriverSalesPage() {
 
           </Typography>
 
+          {cages.length === 0 && (
+            <Alert severity="info" sx={{ mb: 2 }}>
+              No cage entries were found for this trip. Check the trip cage data or complete lifting first.
+            </Alert>
+          )}
+
           <Grid container spacing={2}>
 
             {cages.map((cage) => {
@@ -1164,11 +1155,11 @@ export default function DriverSalesPage() {
 
                   >
 
-                    <Typography variant="subtitle2">
+                    <Typography variant="subtitle2">Cage #{cage.cage_number}</Typography>
 
-                      Cage #{cage.cage_number}
-
-                    </Typography>
+                    {cage.replacement_count > 0 && (
+                      <Chip size="small" color="warning" label={`+${cage.replacement_count} replacement`} sx={{ mt: 0.5, mb: 0.5 }} />
+                    )}
 
                     <Typography variant="caption" display="block">
 
